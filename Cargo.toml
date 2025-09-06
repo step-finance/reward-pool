@@ -1,4 +1,14 @@
 [workspace]
+resolver = "2"
 members = [
     "programs/*"
 ]
+
+[profile.release]
+overflow-checks = true
+lto = "thin"
+
+[profile.dev]
+debug = 1
+incremental = true
+

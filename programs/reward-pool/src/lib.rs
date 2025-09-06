@@ -3,7 +3,7 @@ use std::convert::TryInto;
 use std::fmt::Debug;
 
 use anchor_lang::prelude::*;
-use anchor_lang::solana_program::{clock, program_option::COption, sysvar};
+use anchor_lang::solana_program::{clock, program::invoke_signed, program_option::COption, sysvar};
 use anchor_spl::token::{self, Mint, Token, TokenAccount};
 
 use crate::calculator::*;
@@ -12,11 +12,10 @@ use crate::version::*;
 
 mod calculator;
 mod version;
+#[cfg(test)]
+mod math;
 
-#[cfg(not(feature = "test-id"))]
-declare_id!("SRwd1XTVscKXu9nMU8f6MfEf9cAzGPmbMe69CFmHvAH");
-#[cfg(feature = "test-id")]
-declare_id!("Dev9TukuTHwNmYm2NUcXQ9iuNL8UrP3TnZCj1Y7UjV18");
+declare_id!("3LZ8ztSsXSWxXE3q4bJBydasCdeX88vuVyt4qJVWGCcp");
 
 #[cfg(not(feature = "local-testing"))]
 mod constants {
@@ -139,7 +138,7 @@ pub mod reward_pool {
         user.reward_a_per_token_pending = 0;
         user.reward_b_per_token_pending = 0;
         user.balance_staked = 0;
-        user.nonce = *ctx.bumps.get("user").unwrap();
+        user.nonce = ctx.bumps.user;
 
         let pool = &mut ctx.accounts.pool;
         pool.user_stake_count = pool.user_stake_count.checked_add(1).unwrap();
@@ -450,6 +449,15 @@ pub mod reward_pool {
     pub fn close_user(ctx: Context<CloseUser>) -> Result<()> {
         let pool = &mut ctx.accounts.pool;
         pool.user_stake_count = pool.user_stake_count.checked_sub(1).unwrap();
+        let dest = ctx.accounts.owner.to_account_info();
+        let user_info = ctx.accounts.user.to_account_info();
+        **dest.lamports.borrow_mut() = dest
+            .lamports()
+            .checked_add(user_info.lamports())
+            .unwrap();
+        **user_info.lamports.borrow_mut() = 0;
+        user_info.assign(&System::id());
+        user_info.resize(0)?;
         Ok(())
     }
 
@@ -475,7 +483,7 @@ pub mod reward_pool {
             &[ctx.accounts.pool_signer.key],
             ctx.accounts.staking_vault.amount,
         )?;
-        solana_program::program::invoke_signed(
+        invoke_signed(
             &ix,
             &[
                 ctx.accounts.token_program.to_account_info(),
@@ -492,7 +500,7 @@ pub mod reward_pool {
             ctx.accounts.pool_signer.key,
             &[ctx.accounts.pool_signer.key],
         )?;
-        solana_program::program::invoke_signed(
+        invoke_signed(
             &ix,
             &[
                 ctx.accounts.token_program.to_account_info(),
@@ -512,7 +520,7 @@ pub mod reward_pool {
             &[ctx.accounts.pool_signer.key],
             ctx.accounts.reward_a_vault.amount,
         )?;
-        solana_program::program::invoke_signed(
+        invoke_signed(
             &ix,
             &[
                 ctx.accounts.token_program.to_account_info(),
@@ -529,7 +537,7 @@ pub mod reward_pool {
             ctx.accounts.pool_signer.key,
             &[ctx.accounts.pool_signer.key],
         )?;
-        solana_program::program::invoke_signed(
+        invoke_signed(
             &ix,
             &[
                 ctx.accounts.token_program.to_account_info(),
@@ -550,7 +558,7 @@ pub mod reward_pool {
                 &[ctx.accounts.pool_signer.key],
                 ctx.accounts.reward_b_vault.amount,
             )?;
-            solana_program::program::invoke_signed(
+            invoke_signed(
                 &ix,
                 &[
                     ctx.accounts.token_program.to_account_info(),
@@ -567,7 +575,7 @@ pub mod reward_pool {
                 ctx.accounts.pool_signer.key,
                 &[ctx.accounts.pool_signer.key],
             )?;
-            solana_program::program::invoke_signed(
+            invoke_signed(
                 &ix,
                 &[
                     ctx.accounts.token_program.to_account_info(),
@@ -579,6 +587,15 @@ pub mod reward_pool {
             )?;
         }
 
+        let dest = ctx.accounts.refundee.to_account_info();
+        let pool_info = ctx.accounts.pool.to_account_info();
+        **dest.lamports.borrow_mut() = dest
+            .lamports()
+            .checked_add(pool_info.lamports())
+            .unwrap();
+        **pool_info.lamports.borrow_mut() = 0;
+        pool_info.assign(&System::id());
+        pool_info.resize(0)?;
         Ok(())
     }
 }
@@ -586,7 +603,8 @@ pub mod reward_pool {
 #[derive(Accounts)]
 #[instruction(pool_nonce: u8)]
 pub struct InitializePool<'info> {
-    authority: UncheckedAccount<'info>,
+    #[account(mut)]
+    authority: Signer<'info>,
 
     #[account(
         mut,
@@ -633,6 +651,7 @@ pub struct InitializePool<'info> {
     )]
     reward_b_vault: Box<Account<'info, TokenAccount>>,
 
+    /// CHECK: pool signer PDA, seeds `[pool]` and `pool_nonce`
     #[account(
         seeds = [
             pool.to_account_info().key.as_ref()
@@ -641,10 +660,15 @@ pub struct InitializePool<'info> {
     )]
     pool_signer: UncheckedAccount<'info>,
 
-    #[account(zero)]
+    #[account(
+        init,
+        payer = authority,
+        space = 8 + std::mem::size_of::<Pool>(),
+    )]
     pool: Box<Account<'info, Pool>>,
 
     token_program: Program<'info, Token>,
+    system_program: Program<'info, System>,
 }
 
 #[derive(Accounts)]
@@ -659,6 +683,7 @@ pub struct CreateUser<'info> {
     #[account(
         init,
         payer = owner,
+        space = 8 + std::mem::size_of::<User>(),
         seeds = [
             owner.key.as_ref(),
             pool.to_account_info().key.as_ref()
@@ -666,6 +691,7 @@ pub struct CreateUser<'info> {
         bump,
     )]
     user: Box<Account<'info, User>>,
+    #[account(mut)]
     owner: Signer<'info>,
     // Misc.
     system_program: Program<'info, System>,
@@ -689,6 +715,7 @@ pub struct Pause<'info> {
     pool: Box<Account<'info, Pool>>,
     authority: Signer<'info>,
 
+    /// CHECK: pool signer PDA, seeds `[pool]` and `pool.nonce`
     #[account(
         seeds = [
             pool.to_account_info().key.as_ref()
@@ -722,6 +749,7 @@ pub struct Unpause<'info> {
     pool: Box<Account<'info, Pool>>,
     authority: Signer<'info>,
 
+    /// CHECK: pool signer PDA, seeds `[pool]` and `pool.nonce`
     #[account(
         seeds = [
             pool.to_account_info().key.as_ref()
@@ -763,6 +791,7 @@ pub struct Stake<'info> {
     stake_from_account: Box<Account<'info, TokenAccount>>,
 
     // Program signers.
+    /// CHECK: pool signer PDA, seeds `[pool]` and `pool.nonce`
     #[account(
         seeds = [
             pool.to_account_info().key.as_ref()
@@ -814,6 +843,7 @@ pub struct Fund<'info> {
     from_b: Box<Account<'info, TokenAccount>>,
 
     // Program signers.
+    /// CHECK: pool signer PDA, seeds `[pool]` and `pool.nonce`
     #[account(
         seeds = [
             pool.to_account_info().key.as_ref()
@@ -862,6 +892,7 @@ pub struct ClaimReward<'info> {
     reward_b_account: Box<Account<'info, TokenAccount>>,
 
     // Program signers.
+    /// CHECK: pool signer PDA, seeds `[pool]` and `pool.nonce`
     #[account(
         seeds = [
             pool.to_account_info().key.as_ref()
@@ -880,7 +911,6 @@ pub struct CloseUser<'info> {
     pool: Box<Account<'info, Pool>>,
     #[account(
         mut,
-        close = owner,
         has_one = owner,
         has_one = pool,
         seeds = [
@@ -898,6 +928,7 @@ pub struct CloseUser<'info> {
 
 #[derive(Accounts)]
 pub struct ClosePool<'info> {
+    /// CHECK: destination for lamports after closing the pool
     #[account(mut)]
     refundee: UncheckedAccount<'info>,
     #[account(mut)]
@@ -908,7 +939,6 @@ pub struct ClosePool<'info> {
     reward_b_refundee: Box<Account<'info, TokenAccount>>,
     #[account(
         mut,
-        close = refundee,
         has_one = authority,
         has_one = staking_vault,
         has_one = reward_a_vault,
@@ -928,6 +958,7 @@ pub struct ClosePool<'info> {
     reward_a_vault: Box<Account<'info, TokenAccount>>,
     #[account(mut)]
     reward_b_vault: Box<Account<'info, TokenAccount>>,
+    /// CHECK: pool signer PDA, seeds `[pool]` and `pool.nonce`
     #[account(
         seeds = [
             pool.to_account_info().key.as_ref()
@@ -940,7 +971,7 @@ pub struct ClosePool<'info> {
 
 #[account]
 pub struct Pool {
-    /// Priviledged account.
+    /// CHECK: Authority allowed to manage the pool. Validated in instructions.
     pub authority: Pubkey,
     /// Nonce to derive the program-derived address owning the vaults.
     pub nonce: u8,
@@ -1007,7 +1038,7 @@ pub struct User {
     pub nonce: u8,
 }
 
-#[error]
+#[error_code]
 pub enum ErrorCode {
     #[msg("Insufficient funds to unstake.")]
     InsufficientFundUnstake,

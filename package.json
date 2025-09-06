@@ -1,10 +1,19 @@
 {
-  "dependencies": {
-    "@project-serum/anchor": "^0.19.0",
-    "@project-serum/anchor-cli": "^0.19.0",
-    "@project-serum/common": "^0.0.1-beta.3",
-    "@solana/spl-token": "^0.1.8",
-    "@solana/web3.js": "^1.34.0",
-    "mocha": "^9.1.1"
+  "devDependencies": {
+    "@coral-xyz/anchor": "^0.31.1",
+    "@solana/spl-token": "^0.4.3",
+    "@solana/web3.js": "^1.98.4",
+    "ts-mocha": "^10.0.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.9.2"
+  },
+  "scripts": {
+    "test": "ts-mocha -p tsconfig.json -t 1000000 programs/reward-pool/tests/**/*.ts",
+    "predeploy:local": "node scripts/ensure-anchor-wallet.js",
+    "sync-ids": "ts-node --compiler-options '{\"module\":\"commonjs\"}' scripts/sync-program-id.ts",
+    "build:local": "npm run sync-ids && anchor build -p reward_pool",
+    "deploy:local": "npm run sync-ids && anchor deploy -p reward_pool",
+    "idl:init": "anchor idl init $(anchor keys list | awk '/reward_pool/ {print $2}') -f target/idl/reward_pool.json",
+    "idl:upgrade": "anchor idl upgrade $(anchor keys list | awk '/reward_pool/ {print $2}') -f target/idl/reward_pool.json"
   }
 }

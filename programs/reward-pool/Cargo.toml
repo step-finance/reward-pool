@@ -2,26 +2,33 @@
 name = "reward-pool"
 version = "0.2.0"
 description = "Created with Anchor"
-edition = "2018"
+edition = "2021"
 
 [lib]
 crate-type = ["cdylib", "lib"]
 name = "reward_pool"
 
 [features]
+default = []
 no-entrypoint = []
 cpi = ["no-entrypoint"]
-
-#add to default for local testing
-#default = ["local-testing","test-id"]
-#note, can also use `anchor test -- --feature local-testing,test-id` now
 local-testing = []
 test-id = []
 verbose = []
+idl-build = ["anchor-lang/idl-build", "anchor-spl/idl-build"]
+
+# Silence `unexpected cfg` warnings for these optional flags
+anchor-debug = []
+no-idl = []
+no-log-ix-name = []
+custom-heap = []
+custom-panic = []
 
 [dependencies]
-anchor-lang = "=0.21.0"
-anchor-spl = "=0.21.0"
-spl-math = { version = "0.1.0", features = ["no-entrypoint"] }
-spl-token = { version = "3.1.1", features = ["no-entrypoint"] }
-solana-program = "1.8.5"
+anchor-lang = "0.31"
+anchor-spl  = "0.31"
+spl-token   = { version = "4", features = ["no-entrypoint"] }
+getrandom = { version = "0.1.16", features = ["dummy"] }
+uint = { version = "0.9", default-features = false }
+
+
